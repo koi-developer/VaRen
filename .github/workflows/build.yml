@@ -30,6 +30,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
+          cache: maven
 
       - name: Locate and extract project ZIP
         id: project
@@ -61,7 +62,8 @@ jobs:
           java -version
           mvn -version
 
-      - name: Build JAR
+      - name: Build JAR and run tests
+        id: maven
         shell: bash
         run: |
           set -euo pipefail
@@ -70,8 +72,18 @@ jobs:
             -f "${{ steps.project.outputs.project_dir }}/pom.xml" \
             clean package
 
+      - name: Upload Maven test reports
+        if: always() && steps.project.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: VaRenSMP-Test-Reports
+          path: ${{ steps.project.outputs.project_dir }}/target/surefire-reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Verify packaged JAR
         id: jar
+        if: success()
         shell: bash
         run: |
           set -euo pipefail
@@ -88,6 +100,7 @@ jobs:
           ls -lh "$JAR_FILE"
 
       - name: Upload JAR artifact
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: VaRenSMP-JAR
