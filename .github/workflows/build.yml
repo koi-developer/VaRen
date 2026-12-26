@@ -5,7 +5,7 @@ on:
     branches:
       - main
     paths:
-      - "VaRenSMP-V2.1.1-Color-Theme-Small-Caps-Test-Fixes.zip"
+      - "VaRenSMP-V2.1.1-Color-Theme-Small-Caps-Test-Fixes-2.zip"
       - ".github/workflows/build.yml"
   workflow_dispatch:
 
