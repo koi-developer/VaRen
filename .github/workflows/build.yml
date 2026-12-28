@@ -60,6 +60,35 @@ jobs:
           echo "pom_file=$POM_FILE" >> "$GITHUB_OUTPUT"
           echo "Building project from: $PROJECT_DIR"
 
+      - name: Repair duplicate Locale in String.format calls
+        shell: python3
+        env:
+          PROJECT_DIR: ${{ steps.project.outputs.project_dir }}
+        run: |
+          import os
+          import pathlib
+          import re
+
+          root = pathlib.Path(os.environ["PROJECT_DIR"]) / "src"
+          locale_expr = r"(?:Locale\.[A-Za-z0-9_]+|Locale\.getDefault\(\)|Locale\.forLanguageTag\([^)]*\))"
+          pattern = re.compile(
+              rf"(String\.format\(\s*){locale_expr}\s*,\s*({locale_expr})\s*,",
+              re.DOTALL,
+          )
+
+          patched_files = 0
+          patched_calls = 0
+          for java_file in root.rglob("*.java"):
+              original = java_file.read_text(encoding="utf-8")
+              updated, count = pattern.subn(r"\1\2,", original)
+              if count:
+                  java_file.write_text(updated, encoding="utf-8")
+                  patched_files += 1
+                  patched_calls += count
+                  print(f"Patched {count} duplicate Locale call(s) in {java_file}")
+
+          print(f"Total patched files: {patched_files} ({patched_calls} call(s))")
+
       - name: Show Java and Maven versions
         run: |
           java -version
@@ -121,7 +150,7 @@ jobs:
 
       - name: Upload Maven test reports
         if: always() && steps.project.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: VaRenSMP-Test-Reports
           path: ${{ steps.project.outputs.project_dir }}/target/surefire-reports/
@@ -147,7 +176,7 @@ jobs:
 
       - name: Upload JAR artifact
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: VaRenSMP-JAR
           path: ${{ steps.jar.outputs.jar_file }}
