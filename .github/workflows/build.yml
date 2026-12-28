@@ -61,10 +61,12 @@ jobs:
           echo "Building project from: $PROJECT_DIR"
 
       - name: Repair duplicate Locale in String.format calls
-        shell: python3
+        shell: bash
         env:
           PROJECT_DIR: ${{ steps.project.outputs.project_dir }}
         run: |
+          set -euo pipefail
+          python3 - <<'PY'
           import os
           import pathlib
           import re
@@ -88,6 +90,7 @@ jobs:
                   print(f"Patched {count} duplicate Locale call(s) in {java_file}")
 
           print(f"Total patched files: {patched_files} ({patched_calls} call(s))")
+          PY
 
       - name: Show Java and Maven versions
         run: |
