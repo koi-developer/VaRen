@@ -60,7 +60,7 @@ jobs:
           echo "pom_file=$POM_FILE" >> "$GITHUB_OUTPUT"
           echo "Building project from: $PROJECT_DIR"
 
-      - name: Repair duplicate Locale in String.format calls
+      - name: Repair duplicate Locale in format calls
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.project.outputs.project_dir }}
@@ -72,9 +72,23 @@ jobs:
           import re
 
           root = pathlib.Path(os.environ["PROJECT_DIR"]) / "src"
-          locale_expr = r"(?:Locale\.[A-Za-z0-9_]+|Locale\.getDefault\(\)|Locale\.forLanguageTag\([^)]*\))"
+          rtp_menu = root / "main/java/com/bx/varensmp/menus/RTPMenu.java"
+          if rtp_menu.exists():
+              lines = rtp_menu.read_text(encoding="utf-8").splitlines()
+              start = max(0, 77)
+              end = min(len(lines), 90)
+              print("--- RTPMenu.java context (lines 78-90) ---")
+              for idx in range(start, end):
+                  print(f"{idx + 1}: {lines[idx]}")
+
+          locale_expr = (
+              r"(?:Locale\.[A-Za-z0-9_]+"
+              r"|Locale\.getDefault\(\)"
+              r"|Locale\.forLanguageTag\([^)]*\)"
+              r"|[A-Za-z_][A-Za-z0-9_]*Locale\b)"
+          )
           pattern = re.compile(
-              rf"(String\.format\(\s*){locale_expr}\s*,\s*({locale_expr})\s*,",
+              rf"((?:[A-Za-z_][A-Za-z0-9_]*\.)*format\(\s*){locale_expr}\s*,\s*({locale_expr})\s*,",
               re.DOTALL,
           )
 
@@ -153,7 +167,7 @@ jobs:
 
       - name: Upload Maven test reports
         if: always() && steps.project.outcome == 'success'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: VaRenSMP-Test-Reports
           path: ${{ steps.project.outputs.project_dir }}/target/surefire-reports/
@@ -179,7 +193,7 @@ jobs:
 
       - name: Upload JAR artifact
         if: success()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: VaRenSMP-JAR
           path: ${{ steps.jar.outputs.jar_file }}
