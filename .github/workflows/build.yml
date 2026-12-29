@@ -1,0 +1,162 @@
+name: Build VaRenSMP JAR
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "VaRenSMP-Project-No-Auth.zip"
+      - ".github/workflows/build.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "VaRenSMP-Project-No-Auth.zip"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: varensmp-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test with Java 25
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Locate and extract No-Auth project ZIP
+        id: project
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ZIP_FILE="VaRenSMP-Project-No-Auth.zip"
+          if [[ ! -s "$ZIP_FILE" ]]; then
+            echo "::error::Expected source archive $ZIP_FILE was not found in the repository root."
+            exit 1
+          fi
+
+          mkdir -p .build-source
+          unzip -q "$ZIP_FILE" -d .build-source
+
+          mapfile -t POM_FILES < <(find .build-source -type f -name pom.xml -print)
+          if [[ ${#POM_FILES[@]} -ne 1 ]]; then
+            echo "::error::Expected exactly one pom.xml in $ZIP_FILE; found ${#POM_FILES[@]}."
+            printf '%s\n' "${POM_FILES[@]}"
+            exit 1
+          fi
+
+          POM_FILE="${POM_FILES[0]}"
+          PROJECT_DIR="$(dirname "$POM_FILE")"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "pom_file=$POM_FILE" >> "$GITHUB_OUTPUT"
+          echo "Building project from: $PROJECT_DIR"
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+          cache-dependency-path: ${{ steps.project.outputs.pom_file }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install project validation dependencies
+        run: python -m pip install --disable-pip-version-check -r "${{ steps.project.outputs.project_dir }}/requirements-dev.txt"
+
+      - name: Validate project metadata, YAML, docs, and Java sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROJECT_DIR="${{ steps.project.outputs.project_dir }}"
+          python "$PROJECT_DIR/scripts/verify_project.py"
+          python "$PROJECT_DIR/scripts/verify_java_sources.py"
+
+      - name: Show tool versions
+        run: |
+          java -version
+          mvn -version
+
+      - name: Build JAR and run the full test suite
+        run: >-
+          mvn --batch-mode --no-transfer-progress
+          -f "${{ steps.project.outputs.pom_file }}"
+          clean verify
+
+      - name: Summarize Maven test results
+        if: always() && steps.project.outcome == 'success'
+        shell: bash
+        env:
+          REPORT_DIR: ${{ steps.project.outputs.project_dir }}/target/surefire-reports
+        run: |
+          python - <<'PY'
+          import glob
+          import os
+          import xml.etree.ElementTree as ET
+
+          report_dir = os.environ["REPORT_DIR"]
+          files = glob.glob(os.path.join(report_dir, "TEST-*.xml"))
+          totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          for file in files:
+              try:
+                  root = ET.parse(file).getroot()
+              except (ET.ParseError, OSError):
+                  continue
+              for key in totals:
+                  totals[key] += int(root.attrib.get(key, 0))
+
+          print("Surefire totals:", totals)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("## VaRenSMP test results\n\n")
+              for key, value in totals.items():
+                  summary.write(f"- {key.title()}: **{value}**\n")
+          PY
+
+      - name: Upload Maven test reports
+        if: always() && steps.project.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: VaRenSMP-Test-Reports
+          path: ${{ steps.project.outputs.project_dir }}/target/surefire-reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Verify packaged JAR
+        id: jar
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROJECT_DIR="${{ steps.project.outputs.project_dir }}"
+          mapfile -t JAR_FILES < <(find "$PROJECT_DIR/target" -maxdepth 1 -type f -name '*.jar' ! -name 'original-*' -print)
+
+          if [[ ${#JAR_FILES[@]} -ne 1 || ! -s "${JAR_FILES[0]:-}" ]]; then
+            echo "::error::Expected exactly one non-empty packaged JAR; found ${#JAR_FILES[@]}."
+            printf '%s\n' "${JAR_FILES[@]}"
+            exit 1
+          fi
+
+          JAR_FILE="${JAR_FILES[0]}"
+          echo "jar_file=$JAR_FILE" >> "$GITHUB_OUTPUT"
+          ls -lh "$JAR_FILE"
+
+      - name: Upload VaRenSMP JAR
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VaRenSMP-JAR
+          path: ${{ steps.jar.outputs.jar_file }}
+          if-no-files-found: error
+          retention-days: 14
